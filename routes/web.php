@@ -9,12 +9,8 @@ use App\Http\Controllers\PayrunsController as Payruns;
 use App\Http\Controllers\AttendancesController;
 use App\Http\Controllers\PayslipController;
 use App\Http\Controllers\CostForecastController;
-use App\Http\Controllers\FaceRecognitionController;
 use App\Http\Controllers\GuestAttendanceController;
 use App\Http\Controllers\EmployeePayslipController;
-
-
-use App\Http\Controllers\FaceAttendanceController;
 use App\Http\Controllers\FaceRegistrationController;
 
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -42,8 +38,18 @@ Route::post('/clock-in', [GuestAttendanceController::class, 'punch'])
     ->middleware('throttle:10,1')
     ->name('clock-in.punch');
 
+
+
+
 // AUTHENTICATED ROUTES
 Route::middleware(['auth'])->group(function () {
+
+    // FACE REGISTRATION
+    Route::get('/face-recognition-employee', [FaceRegistrationController::class, 'show'])
+        ->name('face-registration');
+
+    Route::post('/face-registration', [FaceRegistrationController::class, 'store'])
+        ->name('face-registration.store');
 
     // DASHBOARD
     Route::get('/dashboard', [DashboardsController::class, 'index'])
@@ -127,9 +133,7 @@ Route::middleware(['auth'])->group(function () {
 
       
 
-    Route::middleware(['auth', 'verified'])->get('/face-recognition', [FaceRecognitionController::class, 'show'])->name('camera');
 
-   
 
 
 });

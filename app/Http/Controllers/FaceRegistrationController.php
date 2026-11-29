@@ -2,82 +2,85 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\FaceMatcher;
+use App\Models\Employee;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
-/**
- * Stores the face in employees.face_descriptor (JSON) and employees.face_enrolled_at.
- * The logged-in user is matched to their employee row through employees.user_id.
- */
 class FaceRegistrationController extends Controller
 {
-    private function employeeFor(Request $request): ?object
-    {
-        return DB::table('employees')
-            ->where('user_id', $request->user()->id)
-            ->first(['id', 'face_descriptor', 'face_enrolled_at']);
-    }
+    /** face-api.js uses 0.6 as the "same person" threshold. */
+    private const SAME_PERSON_MAX_DISTANCE = 0.6;
 
+    /** GET /face-registration */
     public function show(Request $request): Response
     {
         $employee = $this->employeeFor($request);
 
-        return Inertia::render('face-registration', [
-            'registered' => (bool) ($employee && FaceMatcher::parse($employee->face_descriptor)),
-            'registeredAt' => $employee?->face_enrolled_at
-                ? Carbon::parse($employee->face_enrolled_at)->toIso8601String()
-                : null,
+        return Inertia::render('employee/faceRegistration', [
+            'registered'   => $employee->hasFaceEnrolled(),
+            'registeredAt' => $employee->face_enrolled_at?->toIso8601String(),
         ]);
     }
 
+    /** POST /face-registration */
     public function store(Request $request): RedirectResponse
     {
-        $employee = $this->employeeFor($request);
-
-        if (! $employee) {
-            throw ValidationException::withMessages([
-                'descriptors' => 'Your account is not linked to an employee record. Ask HR to link it.',
-            ]);
-        }
-
         $data = $request->validate([
-            'descriptors' => ['required', 'array', 'size:5'],
-            'descriptors.*' => ['required', 'array', 'size:128'],
-            'descriptors.*.*' => ['required', 'numeric'],
+            'descriptors'     => ['required', 'array', 'min:3', 'max:10'],
+            'descriptors.*'   => ['required', 'array', 'size:128'],
+            'descriptors.*.*' => ['required', 'numeric', 'between:-5,5'],
         ], [
-            'descriptors.size' => 'Please capture all 5 samples.',
-            'descriptors.*.size' => 'A face sample was invalid. Please retake it.',
+            'descriptors.required' => 'No face data was received. Please retake the photos.',
+            'descriptors.min'      => 'At least 3 face samples are required.',
+            'descriptors.*.size'   => 'One of the face samples is invalid. Please retake the photos.',
         ]);
 
+        // Cast everything to float so JSON storage is clean.
         $descriptors = array_map(
-            fn (array $d) => array_map('floatval', $d),
-            $data['descriptors'],
+            fn (array $d) => array_map('floatval', array_values($d)),
+            array_values($data['descriptors'])
         );
 
-        // All 5 samples must be the same person
-        for ($i = 0; $i < 5; $i++) {
-            for ($j = $i + 1; $j < 5; $j++) {
-                if (FaceMatcher::distance($descriptors[$i], $descriptors[$j]) > 0.65) {
-                    throw ValidationException::withMessages([
-                        'descriptors' => 'The samples do not look like the same person. Please start over.',
-                    ]);
-                }
+        // Sanity check: all samples must be the same person.
+        $reference = $descriptors[0];
+        foreach ($descriptors as $i => $descriptor) {
+            if ($this->distance($reference, $descriptor) > self::SAME_PERSON_MAX_DISTANCE) {
+                throw ValidationException::withMessages([
+                    'descriptors' => 'The samples do not look like the same person (check sample '
+                        . ($i + 1) . '). Make sure only you are in the frame and try again.',
+                ]);
             }
         }
 
-        // Replaces the old face data when re-registering
-        DB::table('employees')->where('id', $employee->id)->update([
-            'face_descriptor' => json_encode($descriptors),
-            'face_enrolled_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $this->employeeFor($request)->enrollFace($descriptors);
 
-        return back();
+        return back()->with('success', 'Face registered.');
+    }
+
+    private function employeeFor(Request $request): Employee
+    {
+        $employee = Employee::query()
+            ->where('user_id', $request->user()->id)
+            ->first();
+
+        if (! $employee) {
+            abort(403, 'Your account is not linked to an employee record.');
+        }
+
+        return $employee;
+    }
+
+    /** Euclidean distance between two 128-d descriptors. */
+    private function distance(array $a, array $b): float
+    {
+        $sum = 0.0;
+        foreach ($a as $i => $v) {
+            $sum += ($v - $b[$i]) ** 2;
+        }
+
+        return sqrt($sum);
     }
 }

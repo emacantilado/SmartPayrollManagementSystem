@@ -1,49 +1,90 @@
 import { Head, Link, router } from '@inertiajs/react';
+import * as faceapi from '@vladmandic/face-api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
     AlertCircle,
     ArrowLeft,
-    Camera,
     CheckCircle2,
+    LogIn,
+    LogOut,
     RefreshCw,
     VideoOff,
 } from 'lucide-react';
-
-/*
- * Guest clock-in page (no login). Same palette as the rest of the app.
- *   paper #F5F7FA  ink #101828  muted #475467 / #667085  line #E4E7EC
- *   green #0E7A5A  amber #F2B01E  red #D92D20
- */
 
 const card =
     'rounded-2xl border border-[#E4E7EC] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.06),0_12px_32px_-12px_rgba(16,24,40,0.1)]';
 const mono = "font-['IBM_Plex_Mono']";
 
-const primaryBtn =
-    'inline-flex items-center justify-center gap-2 rounded-full bg-[#0E7A5A] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0B6249] disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0E7A5A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#F5F7FA]';
 const ghostBtn =
     'inline-flex items-center justify-center gap-2 rounded-full border border-[#D0D5DD] bg-white px-5 py-2.5 text-sm font-semibold text-[#344054] shadow-sm transition hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-50';
+
+const TIMEZONE = 'Asia/Manila';
+const MODE_KEY = 'clock-mode';
+
+/* Load the face-api.js models once (files live in /public/models) */
+let modelsPromise: Promise<void> | null = null;
+
+const loadModels = () => {
+    if (!modelsPromise) {
+        modelsPromise = Promise.all([
+            faceapi.nets.ssdMobilenetv1.loadFromUri('/models'),
+            faceapi.nets.faceLandmark68Net.loadFromUri('/models'),
+            faceapi.nets.faceRecognitionNet.loadFromUri('/models'),
+        ])
+            .then(() => undefined)
+            .catch((err) => {
+                modelsPromise = null;
+                throw err;
+            });
+    }
+
+    return modelsPromise;
+};
+
+type PunchType = 'in' | 'out';
 
 export default function GuestCamera() {
     const videoRef = useRef<HTMLVideoElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const streamRef = useRef<MediaStream | null>(null);
 
-    const [code, setCode] = useState('');
     const [cameraReady, setCameraReady] = useState(false);
     const [cameraError, setCameraError] = useState<string | null>(null);
-    const [facingMode, setFacingMode] = useState<'user' | 'environment'>(
-        'user',
-    );
-    const [snapshot, setSnapshot] = useState<string | null>(null);
-    const [snapshotBlob, setSnapshotBlob] = useState<Blob | null>(null);
+    const [modelsReady, setModelsReady] = useState(false);
+    const [mode, setMode] = useState<PunchType>(() => {
+        try {
+            return localStorage.getItem(MODE_KEY) === 'out' ? 'out' : 'in';
+        } catch {
+            return 'in';
+        }
+    });
     const [submitting, setSubmitting] = useState(false);
+    const [faceInFrame, setFaceInFrame] = useState(false);
+    const [status, setStatus] = useState('');
     const [message, setMessage] = useState<{
         type: 'success' | 'error';
         text: string;
     } | null>(null);
     const [now, setNow] = useState(new Date());
+
+    /* Refs so the auto-scan loop always sees the latest values */
+    const modeRef = useRef<PunchType>(mode);
+    const busyRef = useRef(false);
+    const armedRef = useRef(true); // true = ready to scan the next face
+
+    modeRef.current = mode;
+
+    const changeMode = (next: PunchType) => {
+        setMode(next);
+        setMessage(null);
+
+        try {
+            localStorage.setItem(MODE_KEY, next);
+        } catch {
+            /* ignore */
+        }
+    };
 
     /* Live clock */
     useEffect(() => {
@@ -52,7 +93,19 @@ export default function GuestCamera() {
         return () => clearInterval(t);
     }, []);
 
-    /* Camera start / stop */
+    /* Preload models */
+    useEffect(() => {
+        loadModels()
+            .then(() => setModelsReady(true))
+            .catch(() =>
+                setMessage({
+                    type: 'error',
+                    text: 'Could not load face models. Check /public/models.',
+                }),
+            );
+    }, []);
+
+    /* Camera (front camera only, needed for face recognition) */
     const stopCamera = useCallback(() => {
         streamRef.current?.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
@@ -74,7 +127,7 @@ export default function GuestCamera() {
         try {
             const stream = await navigator.mediaDevices.getUserMedia({
                 video: {
-                    facingMode,
+                    facingMode: 'user',
                     width: { ideal: 1280 },
                     height: { ideal: 720 },
                 },
@@ -100,7 +153,7 @@ export default function GuestCamera() {
                       : 'Unable to start the camera.',
             );
         }
-    }, [facingMode, stopCamera]);
+    }, [stopCamera]);
 
     useEffect(() => {
         startCamera();
@@ -108,97 +161,163 @@ export default function GuestCamera() {
         return stopCamera;
     }, [startCamera, stopCamera]);
 
-    /* Capture / retake */
-    const capture = () => {
+    /* Capture -> read face -> send descriptor to server */
+    const punch = async (type: PunchType) => {
         const video = videoRef.current;
         const canvas = canvasRef.current;
 
-        if (!video || !canvas || !video.videoWidth) {
+        if (!video || !canvas || !video.videoWidth || busyRef.current) {
             return;
         }
 
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
-        canvas.getContext('2d')?.drawImage(video, 0, 0);
-
-        canvas.toBlob(
-            (blob) => {
-                if (!blob) {
-                    return;
-                }
-
-                setMessage(null);
-                setSnapshotBlob(blob);
-                setSnapshot(URL.createObjectURL(blob));
-            },
-            'image/jpeg',
-            0.85,
-        );
-    };
-
-    const retake = () => {
-        if (snapshot) {
-            URL.revokeObjectURL(snapshot);
-        }
-
-        setSnapshot(null);
-        setSnapshotBlob(null);
-    };
-
-    /* Submit: server decides clock in vs out */
-    const submit = () => {
-        if (!snapshotBlob) {
-            return;
-        }
-
-        if (!code.trim()) {
-            setMessage({ type: 'error', text: 'Enter your employee code.' });
-
-            return;
-        }
-
+        busyRef.current = true;
         setSubmitting(true);
         setMessage(null);
 
-        router.post(
-            '/clock-in',
-            {
-                employee_code: code.trim(),
-                photo: new File([snapshotBlob], 'punch.jpg', {
-                    type: 'image/jpeg',
-                }),
-            },
-            {
-                forceFormData: true,
-                preserveScroll: true,
-                onSuccess: (page) => {
-                    const flash = (
-                        page.props as { flash?: { status?: string } }
-                    ).flash;
+        try {
+            setStatus('Scanning face…');
 
-                    retake();
-                    setCode('');
-                    setMessage({
-                        type: 'success',
-                        text: flash?.status ?? 'Attendance recorded.',
-                    });
-                },
-                onError: (errors) => {
-                    setMessage({
-                        type: 'error',
-                        text:
-                            errors.punch ??
-                            errors.employee_code ??
-                            errors.photo ??
-                            'Something went wrong. Please try again.',
-                    });
-                },
-                onFinish: () => setSubmitting(false),
-            },
-        );
+            // Unmirrored frame, same as the registration page
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext('2d')?.drawImage(video, 0, 0);
+
+            const result = await faceapi
+                .detectSingleFace(
+                    canvas,
+                    new faceapi.SsdMobilenetv1Options({ minConfidence: 0.6 }),
+                )
+                .withFaceLandmarks()
+                .withFaceDescriptor();
+
+            if (!result) {
+                throw new Error(
+                    'No face detected. Face the camera with good lighting and try again.',
+                );
+            }
+
+            const blob = await new Promise<Blob | null>((resolve) =>
+                canvas.toBlob(resolve, 'image/jpeg', 0.85),
+            );
+
+            setStatus('Verifying…');
+
+            await new Promise<void>((resolve) => {
+                router.post(
+                    '/clock-in',
+                    {
+                        type,
+                        descriptor: Array.from(result.descriptor),
+                        ...(blob
+                            ? {
+                                  photo: new File([blob], 'punch.jpg', {
+                                      type: 'image/jpeg',
+                                  }),
+                              }
+                            : {}),
+                    },
+                    {
+                        forceFormData: true,
+                        preserveScroll: true,
+                        onSuccess: (page) => {
+                            const flash = (
+                                page.props as { flash?: { status?: string } }
+                            ).flash;
+
+                            setMessage({
+                                type: 'success',
+                                text:
+                                    flash?.status ??
+                                    (type === 'in'
+                                        ? 'Clocked in.'
+                                        : 'Clocked out.'),
+                            });
+                        },
+                        onError: (errors) => {
+                            setMessage({
+                                type: 'error',
+                                text:
+                                    errors.punch ??
+                                    errors.descriptor ??
+                                    errors.photo ??
+                                    'Something went wrong. Please try again.',
+                            });
+                        },
+                        onFinish: () => resolve(),
+                    },
+                );
+            });
+        } catch (err) {
+            setMessage({
+                type: 'error',
+                text: (err as Error).message || 'Could not scan your face.',
+            });
+        } finally {
+            // Wait until the face leaves the camera before scanning again
+            armedRef.current = false;
+            busyRef.current = false;
+            setSubmitting(false);
+        }
     };
 
-    const mirrored = facingMode === 'user' ? '-scale-x-100' : '';
+    /* Auto-scan: when a face appears, punch using the current mode */
+    useEffect(() => {
+        if (!cameraReady || !modelsReady) {
+            return;
+        }
+
+        let cancelled = false;
+        let timer: ReturnType<typeof setTimeout>;
+
+        const tick = async () => {
+            if (cancelled) {
+                return;
+            }
+
+            const video = videoRef.current;
+
+            if (video && video.videoWidth && !busyRef.current) {
+                try {
+                    const found = await faceapi.detectSingleFace(
+                        video,
+                        new faceapi.SsdMobilenetv1Options({
+                            minConfidence: 0.7,
+                        }),
+                    );
+
+                    if (cancelled) {
+                        return;
+                    }
+
+                    if (!found) {
+                        armedRef.current = true;
+                        setFaceInFrame(false);
+                    } else {
+                        setFaceInFrame(true);
+
+                        if (armedRef.current && !busyRef.current) {
+                            armedRef.current = false;
+                            await punch(modeRef.current);
+                        }
+                    }
+                } catch {
+                    /* ignore a failed frame, try again */
+                }
+            }
+
+            timer = setTimeout(tick, 700);
+        };
+
+        tick();
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [cameraReady, modelsReady]);
+
+    const isIn = mode === 'in';
 
     return (
         <>
@@ -241,10 +360,13 @@ export default function GuestCamera() {
                         </div>
                     </div>
 
-                    {/* Clock */}
+                    {/* Clock (Philippine time) */}
                     <div className="text-center">
                         <p className={`${mono} text-4xl font-medium`}>
-                            {now.toLocaleTimeString('en-US', { hour12: false })}
+                            {now.toLocaleTimeString('en-US', {
+                                hour12: false,
+                                timeZone: TIMEZONE,
+                            })}
                         </p>
                         <p className="mt-1 text-sm text-[#667085]">
                             {now.toLocaleDateString('en-US', {
@@ -252,6 +374,7 @@ export default function GuestCamera() {
                                 month: 'long',
                                 day: 'numeric',
                                 year: 'numeric',
+                                timeZone: TIMEZONE,
                             })}
                         </p>
                     </div>
@@ -262,7 +385,7 @@ export default function GuestCamera() {
                                 Clock in / out
                             </h1>
                             <p className="mt-1 text-xs text-[#667085]">
-                                Enter your employee code, then take a photo
+                                Set the switch, then look at the camera
                             </p>
                         </div>
 
@@ -276,56 +399,46 @@ export default function GuestCamera() {
                                     }`}
                                 >
                                     {message.type === 'success' ? (
-                                        <CheckCircle2 className="h-4 w-4" />
+                                        <CheckCircle2 className="h-4 w-4 shrink-0" />
                                     ) : (
-                                        <AlertCircle className="h-4 w-4" />
+                                        <AlertCircle className="h-4 w-4 shrink-0" />
                                     )}
                                     {message.text}
                                 </div>
                             )}
-
-                            <div>
-                                <label
-                                    htmlFor="employee_code"
-                                    className="text-xs font-medium text-[#344054]"
-                                >
-                                    Employee code
-                                </label>
-                                <input
-                                    id="employee_code"
-                                    value={code}
-                                    onChange={(e) => setCode(e.target.value)}
-                                    disabled={submitting}
-                                    autoComplete="off"
-                                    placeholder="e.g. EMP-0001"
-                                    className={`mt-1.5 w-full rounded-xl border border-[#D0D5DD] bg-white px-3.5 py-2.5 ${mono} text-sm uppercase placeholder:normal-case placeholder:text-[#98A2B3] focus:border-[#0E7A5A] focus:outline-none focus:ring-2 focus:ring-[#0E7A5A]/20`}
-                                />
-                            </div>
 
                             <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#101828]">
                                 <video
                                     ref={videoRef}
                                     playsInline
                                     muted
-                                    className={`h-full w-full object-cover ${mirrored} ${snapshot ? 'hidden' : ''}`}
+                                    className="h-full w-full -scale-x-100 object-cover"
                                 />
 
-                                {snapshot && (
-                                    <img
-                                        src={snapshot}
-                                        alt="Captured"
-                                        className={`h-full w-full object-cover ${mirrored}`}
-                                    />
-                                )}
-
-                                {cameraReady && !snapshot && (
+                                {cameraReady && (
                                     <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                                        <div className="aspect-[3/4] h-3/4 rounded-[50%] border-2 border-dashed border-white/60" />
+                                        <div
+                                            className={`aspect-[3/4] h-3/4 rounded-[50%] border-2 border-dashed transition-colors ${
+                                                faceInFrame
+                                                    ? isIn
+                                                        ? 'border-[#32D583]'
+                                                        : 'border-[#F97066]'
+                                                    : 'border-white/60'
+                                            }`}
+                                        />
                                     </div>
                                 )}
 
-                                {!cameraReady && !snapshot && (
-                                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
+                                {submitting && (
+                                    <div className="absolute inset-0 flex items-center justify-center bg-[#101828]/60">
+                                        <p className="text-sm font-medium text-white">
+                                            {status}
+                                        </p>
+                                    </div>
+                                )}
+
+                                {!cameraReady && (
+                                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#101828] p-6 text-center">
                                         <VideoOff className="h-8 w-8 text-white/70" />
                                         <p className="text-sm text-white/80">
                                             {cameraError ?? 'Starting camera…'}
@@ -346,55 +459,60 @@ export default function GuestCamera() {
 
                             <canvas ref={canvasRef} className="hidden" />
 
-                            <div className="flex flex-wrap items-center justify-between gap-3">
+                            {/* ON/OFF switch, like a dark/light mode toggle */}
+                            <div className="flex flex-col items-center gap-2.5">
                                 <button
                                     type="button"
+                                    role="switch"
+                                    aria-checked={isIn}
+                                    aria-label="Clock in (on) or clock out (off)"
                                     onClick={() =>
-                                        setFacingMode((m) =>
-                                            m === 'user'
-                                                ? 'environment'
-                                                : 'user',
-                                        )
+                                        changeMode(isIn ? 'out' : 'in')
                                     }
-                                    disabled={!!snapshot || submitting}
-                                    className={ghostBtn}
+                                    disabled={submitting}
+                                    className={`relative h-14 w-32 rounded-full shadow-inner transition-colors duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                                        isIn
+                                            ? 'bg-[#0E7A5A] focus-visible:ring-[#0E7A5A]'
+                                            : 'bg-[#D92D20] focus-visible:ring-[#D92D20]'
+                                    }`}
                                 >
-                                    <RefreshCw className="h-4 w-4" />
-                                    Switch camera
+                                    {/* Icons on the track */}
+                                    <LogOut className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-white/80" />
+                                    <LogIn className="absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 text-white/80" />
+
+                                    {/* Knob */}
+                                    <span
+                                        className={`absolute left-1 top-1 flex h-12 w-12 items-center justify-center rounded-full bg-white shadow-md transition-transform duration-300 ease-out ${
+                                            isIn
+                                                ? 'translate-x-[72px]'
+                                                : 'translate-x-0'
+                                        }`}
+                                    >
+                                        {isIn ? (
+                                            <LogIn className="h-5 w-5 text-[#0E7A5A]" />
+                                        ) : (
+                                            <LogOut className="h-5 w-5 text-[#D92D20]" />
+                                        )}
+                                    </span>
                                 </button>
 
-                                {!snapshot ? (
-                                    <button
-                                        type="button"
-                                        onClick={capture}
-                                        disabled={!cameraReady}
-                                        className={primaryBtn}
-                                    >
-                                        <Camera className="h-4 w-4" />
-                                        Capture photo
-                                    </button>
-                                ) : (
-                                    <div className="flex gap-3">
-                                        <button
-                                            type="button"
-                                            onClick={retake}
-                                            disabled={submitting}
-                                            className={ghostBtn}
-                                        >
-                                            Retake
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={submit}
-                                            disabled={submitting}
-                                            className={primaryBtn}
-                                        >
-                                            {submitting
-                                                ? 'Saving…'
-                                                : 'Confirm'}
-                                        </button>
-                                    </div>
-                                )}
+                                <p
+                                    className={`text-sm font-semibold ${
+                                        isIn
+                                            ? 'text-[#05603A]'
+                                            : 'text-[#B42318]'
+                                    }`}
+                                >
+                                    {isIn ? 'Clock in is ON' : 'Clock out is ON'}
+                                </p>
+
+                                <p className="text-xs text-[#667085]">
+                                    {!modelsReady
+                                        ? 'Loading face recognition…'
+                                        : faceInFrame
+                                          ? 'Face detected'
+                                          : 'Waiting for a face…'}
+                                </p>
                             </div>
                         </div>
                     </div>

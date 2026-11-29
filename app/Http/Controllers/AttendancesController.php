@@ -18,16 +18,19 @@ class AttendancesController extends Controller
 
     public function index(Request $request): Response
     {
-        $filters = $this->filters($request);
+    $filters = $this->filters($request);
+    $now = now('Asia/Manila');
 
-        return Inertia::render('attendance', [
-            'records' => $this->service->getRecords($filters),
-            'stats' => $this->service->getStats(),
-            'totalHours' => $this->service->getTotalHours($filters),
-            'employees' => $this->service->getEmployeeOptions(),
-            'departments' => $this->service->getDepartments(),
-            'filters' => $filters,
-        ]);
+    return Inertia::render('attendance', [
+        'records' => $this->service->getRecords($filters),
+        'stats' => $this->service->getStats(),
+        'totalHours' => $this->service->getTotalHours($filters),
+        'employees' => $this->service->getEmployeeOptions(),
+        'departments' => $this->service->getDepartments(),
+        'filters' => $filters,
+        'today' => $now->toDateString(),   // e.g. 2026-11-29
+        'nowTime' => $now->format('H:i'),
+    ]);
     }
 
     public function export(Request $request): StreamedResponse

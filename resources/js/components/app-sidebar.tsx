@@ -175,7 +175,7 @@ const employeePayrollItems: NavItem[] = [
 const employeeAttendanceItems: NavItem[] = [
     {
         title: 'Face Registration',
-        href: '/face-recognition', // change to your actual camera route
+        href: '/face-recognition-employee', // change to your actual camera route
         icon: Camera,
     },
 ];

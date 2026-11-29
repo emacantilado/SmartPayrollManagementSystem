@@ -1,6 +1,7 @@
 import AppLayout from '@/layouts/app-layout';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router } from '@inertiajs/react';
+import * as faceapi from '@vladmandic/face-api';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
@@ -18,10 +19,7 @@ import {
  *   green #0E7A5A  amber #F2B01E  red #D92D20
  */
 
-const breadcrumbs: BreadcrumbItem[] = [
-    // { title: 'Dashboard', href: '/dashboard' },
-    // { title: 'Face registration', href: '/face-registration' },
-];
+const breadcrumbs: BreadcrumbItem[] = [];
 
 /* Samples are taken from slightly different angles so recognition
  * still works with hair, glasses, lighting or head tilt changes. */
@@ -48,6 +46,26 @@ interface Props {
     /** ISO date string of the last registration */
     registeredAt?: string | null;
 }
+
+/* Load the face-api.js models once (files live in /public/models) */
+let modelsPromise: Promise<void> | null = null;
+
+const loadModels = () => {
+    if (!modelsPromise) {
+        modelsPromise = Promise.all([
+            faceapi.nets.ssdMobilenetv1.loadFromUri('/models'),
+            faceapi.nets.faceLandmark68Net.loadFromUri('/models'),
+            faceapi.nets.faceRecognitionNet.loadFromUri('/models'),
+        ])
+            .then(() => undefined)
+            .catch((err) => {
+                modelsPromise = null; // allow retry
+                throw err;
+            });
+    }
+
+    return modelsPromise;
+};
 
 const card =
     'rounded-2xl border border-[#E4E7EC] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.06),0_12px_32px_-12px_rgba(16,24,40,0.1)]';
@@ -77,6 +95,7 @@ export default function FaceRegistrationPage({
     const [flash, setFlash] = useState(false);
     const [consent, setConsent] = useState(false);
     const [processing, setProcessing] = useState(false);
+    const [status, setStatus] = useState('Saving…');
     const [submitError, setSubmitError] = useState<string | null>(null);
     const [done, setDone] = useState(false);
 
@@ -135,6 +154,13 @@ export default function FaceRegistrationPage({
 
         return stopCamera;
     }, [startCamera, stopCamera]);
+
+    /* Preload the models while the user takes photos */
+    useEffect(() => {
+        loadModels().catch(() => {
+            /* surfaced again on submit */
+        });
+    }, []);
 
     /* Revoke object URLs on unmount */
     const shotsRef = useRef<(Shot | null)[]>([]);
@@ -205,8 +231,8 @@ export default function FaceRegistrationPage({
         setSubmitError(null);
     };
 
-    /* Upload all samples to the backend */
-    const submit = () => {
+    /* Compute a face descriptor for every sample, then send them to Laravel */
+    const submit = async () => {
         if (!complete || !consent || processing) {
             return;
         }
@@ -214,32 +240,58 @@ export default function FaceRegistrationPage({
         setProcessing(true);
         setSubmitError(null);
 
-        const photos = shots.map(
-            (s, i) =>
-                new File([s!.blob], `${POSES[i].key}.jpg`, {
-                    type: 'image/jpeg',
-                }),
-        );
+        try {
+            setStatus('Loading face models…');
+            await loadModels();
 
-        router.post(
-            '/face-registration',
-            { photos, poses: POSES.map((p) => p.key) },
-            {
-                forceFormData: true,
-                preserveScroll: true,
-                onSuccess: () => {
-                    setDone(true);
-                    stopCamera();
-                },
-                onError: (errors) => {
-                    setSubmitError(
-                        Object.values(errors)[0] ??
-                            'Registration failed. Please try again.',
+            const descriptors: number[][] = [];
+
+            for (let i = 0; i < shots.length; i++) {
+                setStatus(`Analyzing photo ${i + 1} of ${shots.length}…`);
+
+                const img = await faceapi.bufferToImage(shots[i]!.blob);
+                const result = await faceapi
+                    .detectSingleFace(img)
+                    .withFaceLandmarks()
+                    .withFaceDescriptor();
+
+                if (!result) {
+                    setActive(i);
+                    throw new Error(
+                        `No face detected in "${POSES[i].title}". Please retake that photo.`,
                     );
+                }
+
+                descriptors.push(Array.from(result.descriptor));
+            }
+
+            setStatus('Saving…');
+
+            router.post(
+                '/face-registration',
+                { descriptors },
+                {
+                    preserveScroll: true,
+                    onSuccess: () => {
+                        setDone(true);
+                        stopCamera();
+                    },
+                    onError: (errors) => {
+                        setSubmitError(
+                            Object.values(errors)[0] ??
+                                'Registration failed. Please try again.',
+                        );
+                    },
+                    onFinish: () => setProcessing(false),
                 },
-                onFinish: () => setProcessing(false),
-            },
-        );
+            );
+        } catch (err) {
+            setSubmitError(
+                (err as Error).message ||
+                    'Could not analyze your face. Please try again.',
+            );
+            setProcessing(false);
+        }
     };
 
     const registeredLabel = registeredAt
@@ -284,13 +336,13 @@ export default function FaceRegistrationPage({
 
                         <span
                             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
-                                registered
+                                registered || done
                                     ? 'bg-[#D1FADF] text-[#05603A]'
                                     : 'bg-[#FEF0C7] text-[#93370D]'
                             }`}
                         >
                             <ScanFace className="h-3.5 w-3.5" />
-                            {registered
+                            {registered || done
                                 ? `Registered${registeredLabel ? ` · ${registeredLabel}` : ''}`
                                 : 'Not registered'}
                         </span>
@@ -350,7 +402,7 @@ export default function FaceRegistrationPage({
                                     {/* Face guide */}
                                     {cameraReady && (
                                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                                            <div className="h-[78%] aspect-[3/4] rounded-[50%] border-2 border-dashed border-white/70 shadow-[0_0_0_999px_rgba(16,24,40,0.45)]" />
+                                            <div className="aspect-[3/4] h-[78%] rounded-[50%] border-2 border-dashed border-white/70 shadow-[0_0_0_999px_rgba(16,24,40,0.45)]" />
                                         </div>
                                     )}
 
@@ -386,7 +438,10 @@ export default function FaceRegistrationPage({
                                 <canvas ref={canvasRef} className="hidden" />
 
                                 <ul className="list-disc space-y-1 pl-5 text-xs text-[#667085]">
-                                    <li>Use good lighting, with light on your face, not behind you.</li>
+                                    <li>
+                                        Use good lighting, with light on your
+                                        face, not behind you.
+                                    </li>
                                     <li>Remove cap, mask and sunglasses.</li>
                                     <li>Keep your whole face inside the oval.</li>
                                 </ul>
@@ -511,7 +566,7 @@ export default function FaceRegistrationPage({
                                 >
                                     <ShieldCheck className="h-4 w-4" />
                                     {processing
-                                        ? 'Saving…'
+                                        ? status
                                         : registered
                                           ? 'Save new face data'
                                           : 'Register face'}
