@@ -7,12 +7,21 @@ use Inertia\Inertia;
 use App\Models\Employee;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
+use App\Models\User;
 
 class DashboardsController extends Controller
 {
     public function index(Request $request)
     {
         return Inertia::render('dashboard', [
+            'availableUsers' => User::role('employee')
+                ->whereNotIn(
+                    'users.id',
+                    Employee::whereNotNull('user_id')->select('user_id'),
+                    'and'
+                )
+                ->orderBy('users.name', 'asc')
+                ->get(['users.id', 'users.name', 'users.email']),
 
             // ==========================================
             // DASHBOARD STATS

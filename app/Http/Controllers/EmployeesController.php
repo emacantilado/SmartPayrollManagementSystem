@@ -2,17 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\User;
 use App\Models\Employee;
+use App\Models\User;
 use App\Services\EmployeeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\Rules\Password;
-use Inertia\Inertia;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
-
+use Illuminate\Validation\ValidationException;
+use Inertia\Inertia;
 
 class EmployeesController extends Controller
 {
@@ -33,214 +31,168 @@ class EmployeesController extends Controller
 
             'employment_type' => $this->employeeService->getEmploymentTypes(),
 
-            'selectedDepartment' => $request->input(
-                'department',
-                ''
-            ),
+            // Users with the "employee" role that don't have an employee record yet.
+            'availableUsers' => User::role('employee')
+                ->whereNotIn(
+                    'users.id',
+                    Employee::whereNotNull('user_id')->select('user_id'),
+                    'and'
+                )
+                ->orderBy('users.name', 'asc')
+                ->get(['users.id', 'users.name', 'users.email']),
 
-            'selectedStatus' => $request->input(
-                'status',
-                ''
-            ),
+            'selectedDepartment' => $request->input('department', ''),
 
-            'search' => $request->input(
-                'search',
-                ''
-            ),
+            'selectedStatus' => $request->input('status', ''),
+
+            'search' => $request->input('search', ''),
         ]);
     }
 
-
-   public function store(Request $request): RedirectResponse
+    public function store(Request $request): RedirectResponse
     {
-        // Validate
         $validated = $request->validate([
-            'name' => [
+            'user_id' => [
                 'required',
-                'string',
-                'max:255',
+                'integer',
+                Rule::exists('users', 'id'),
+                Rule::unique('employees', 'user_id'),
             ],
-            'email' => [
+            'department' => ['required', 'string', 'max:255'],
+            'position' => ['required', 'string', 'max:255'],
+            'employment_type' => [
                 'required',
-                'string',
-                'lowercase',
-                'email',
-                'max:255',
-                'unique:' . User::class,
+                Rule::in(['full_time', 'part_time', 'contract']),
             ],
-            'password' => [
+            'status' => [
                 'required',
-                'confirmed',
-                Password::defaults(),
+                Rule::in(['active', 'on_leave', 'terminated']),
             ],
+            'hire_date' => ['required', 'date'],
+            'salary' => ['required', 'numeric', 'min:0'],
+        ], [
+            'user_id.unique' => 'This user already has an employee record.',
         ]);
 
-        // Create user
-        $user = User::create([
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'password' => Hash::make($validated['password']),
-        ]);
+        // Only users that actually have the "employee" role can be added.
+        $user = User::role('employee')->find($validated['user_id']);
 
-        // Split name
-        $nameParts = preg_split(
-            '/\s+/',
-            trim($user->name),
-            2
-        );
+        if (! $user) {
+            throw ValidationException::withMessages([
+                'user_id' => 'The selected user does not have the employee role.',
+            ]);
+        }
 
-        $firstName = $nameParts[0] ?? '';
-        $lastName = $nameParts[1] ?? '';
+        DB::transaction(function () use ($validated, $user) {
+            $nameParts = preg_split('/\s+/', trim($user->name), 2);
 
-        // Employee code
-        $code = 'EMP-' . str_pad(
-            $user->id,
-            4,
-            '0',
-            STR_PAD_LEFT
-        );
+            $employee = Employee::create([
+                'user_id' => $user->id,
+                'employee_code' => 'EMP-' . str_pad($user->id, 4, '0', STR_PAD_LEFT),
+                'first_name' => $nameParts[0] ?? '',
+                'last_name' => $nameParts[1] ?? '',
+                'email' => $user->email,
+                'department' => $validated['department'],
+                'position' => $validated['position'],
+                'hire_date' => $validated['hire_date'],
+                'employment_type' => $validated['employment_type'],
+                'status' => $validated['status'],
+            ]);
 
-        // Create employee
-        Employee::create([
-            'user_id' => $user->id,
-            'employee_code' => $code,
-            'first_name' => $firstName,
-            'last_name' => $lastName,
-            'email' => $user->email,
-            'department' => 'Unassigned',
-            'position' => 'Employee',
-            'hire_date' => now(),
-            'employment_type' => 'full_time',
-            'status' => 'active',
-        ]);
-
-        // Assign role
-        $user->assignRole('employee');
+            $employee->salaryStructures()->create([
+                'base_salary' => $validated['salary'],
+                'effective_from' => $validated['hire_date'],
+            ]);
+        });
 
         return redirect()
             ->back()
             ->with('success', 'Employee added successfully.');
     }
 
-  public function update(
-    Request $request,
-    Employee $employee
-): RedirectResponse {
-    $validated = $request->validate([
-        'name' => [
-            'required',
-            'string',
-            'max:255',
-        ],
+    public function update(
+        Request $request,
+        Employee $employee
+    ): RedirectResponse {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
 
-        'email' => [
-            'required',
-            'email',
-            Rule::unique('employees', 'email')
-                ->ignore($employee->id),
-        ],
+            'email' => [
+                'required',
+                'email',
+                Rule::unique('employees', 'email')->ignore($employee->id),
+            ],
 
-        'department' => [
-            'required',
-            'string',
-            'max:255',
-        ],
+            'department' => ['required', 'string', 'max:255'],
 
-        'position' => [
-            'required',
-            'string',
-            'max:255',
-        ],
+            'position' => ['required', 'string', 'max:255'],
 
-        'employment_type' => [
-            'required',
-            Rule::in([
-                'full_time',
-                'part_time',
-                'contract',
-            ]),
-        ],
+            'employment_type' => [
+                'required',
+                Rule::in(['full_time', 'part_time', 'contract']),
+            ],
 
-        'status' => [
-            'required',
-            Rule::in([
-                'active',
-                'on_leave',
-                'terminated',
-            ]),
-        ],
+            'status' => [
+                'required',
+                Rule::in(['active', 'on_leave', 'terminated']),
+            ],
 
-        'hire_date' => [
-            'required',
-            'date',
-        ],
+            'hire_date' => ['required', 'date'],
 
-        'salary' => [
-            'required',
-            'numeric',
-            'min:0',
-        ],
-    ]);
-
-    DB::transaction(function () use ($validated, $employee) {
-
-        $nameParts = preg_split(
-            '/\s+/',
-            trim($validated['name']),
-            2
-        );
-
-        $firstName = $nameParts[0] ?? '';
-        $lastName = $nameParts[1] ?? '';
-
-        $employee->update([
-            'first_name' => $firstName,
-            'last_name' => $lastName,
-            'email' => $validated['email'],
-            'department' => $validated['department'],
-            'employment_type' => $validated['employment_type'],
-            'position' => $validated['position'],
-            'status' => $validated['status'],
-            'hire_date' => $validated['hire_date'],
+            'salary' => ['required', 'numeric', 'min:0'],
         ]);
 
-        if ($employee->user) {
-            $employee->user->update([
-                'name' => $validated['name'],
+        DB::transaction(function () use ($validated, $employee) {
+            $nameParts = preg_split('/\s+/', trim($validated['name']), 2);
+
+            $employee->update([
+                'first_name' => $nameParts[0] ?? '',
+                'last_name' => $nameParts[1] ?? '',
                 'email' => $validated['email'],
+                'department' => $validated['department'],
+                'employment_type' => $validated['employment_type'],
+                'position' => $validated['position'],
+                'status' => $validated['status'],
+                'hire_date' => $validated['hire_date'],
             ]);
-        }
 
-        $salaryStructure = $employee
-            ->salaryStructures()
-            ->latest()
-            ->first();
+            if ($employee->user) {
+                $employee->user->update([
+                    'name' => $validated['name'],
+                    'email' => $validated['email'],
+                ]);
+            }
 
-        if ($salaryStructure) {
-            $salaryStructure->update([
-                'base_salary' => $validated['salary'],
-            ]);
-        } else {
-            $employee->salaryStructures()->create([
-                'base_salary' => $validated['salary'],
-                'effective_from' => $validated['hire_date'],
-            ]);
-        }
-    });
+            $salaryStructure = $employee
+                ->salaryStructures()
+                ->latest()
+                ->first();
 
-    return redirect()
-        ->back()
-        ->with('success', 'Employee updated successfully.');
+            if ($salaryStructure) {
+                $salaryStructure->update([
+                    'base_salary' => $validated['salary'],
+                ]);
+            } else {
+                $employee->salaryStructures()->create([
+                    'base_salary' => $validated['salary'],
+                    'effective_from' => $validated['hire_date'],
+                ]);
+            }
+        });
+
+        return redirect()
+            ->back()
+            ->with('success', 'Employee updated successfully.');
     }
 
-    public function destroy (Employee $employee) 
+    public function destroy(Employee $employee)
     {
-         DB::table($employee->getTable())
+        DB::table($employee->getTable())
             ->where($employee->getKeyName(), $employee->getKey())
             ->delete();
 
         return redirect()
-        ->back()
-        ->with('success', 'Employee Deleted successfully');
+            ->back()
+            ->with('success', 'Employee Deleted successfully');
     }
 }

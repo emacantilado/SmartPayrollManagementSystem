@@ -7,7 +7,9 @@ import AddModal from '@/components/AddModal';
 import DeleteModal from '@/components/DeleteModal';
 import UpdateModal from '@/components/UpdateModal';
 
-import AddEmployeeForm from '@/components/employees/AddEmployeeForm';
+import AddEmployeeForm, {
+    type AvailableUser,
+} from '@/components/employees/AddEmployeeForm';
 import UpdateEmployeeForm from '@/components/employees/UpdateEmployeeForm';
 
 import {
@@ -79,6 +81,7 @@ type EmployeesPagination = {
 type Props = {
     employees: EmployeesPagination;
     stats: Stats;
+    availableUsers: AvailableUser[];
     departments: string[];
     statuses: string[];
     selectedDepartment?: string;
@@ -193,6 +196,7 @@ const pageBtn =
 export default function EmployeesIndex({
     employees,
     stats,
+    availableUsers,
     departments,
     statuses,
     selectedDepartment,
@@ -830,6 +834,7 @@ export default function EmployeesIndex({
                 description="Create a new employee record."
             >
                 <AddEmployeeForm
+                    users={availableUsers}
                     onCancel={() => setShowAddEmployeeModal(false)}
                     onSuccess={() => setShowAddEmployeeModal(false)}
                 />

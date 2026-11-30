@@ -1,10 +1,23 @@
 import { useForm } from '@inertiajs/react';
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays, Info, LoaderCircle } from 'lucide-react';
 
 type CreatePayRunFormProps = {
     onSuccess?: () => void;
     onCancel?: () => void;
 };
+
+const statuses = [
+    { value: 'draft', label: 'Draft', dot: 'bg-amber-500' },
+    { value: 'paid', label: 'Paid', dot: 'bg-emerald-500' },
+];
+
+const labelClass = 'text-xs font-medium text-slate-600 dark:text-slate-300';
+
+const fieldClass =
+    'w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 pl-10 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-[#2F6B4F] focus:bg-white focus:ring-4 focus:ring-[#2F6B4F]/15 disabled:cursor-not-allowed disabled:opacity-60 dark:border-white/10 dark:bg-white/5 dark:text-white dark:hover:border-white/20 dark:focus:border-[#5FA37F] dark:focus:bg-white/10 dark:focus:ring-[#5FA37F]/20';
+
+const fieldErrorClass =
+    'border-red-400 focus:border-red-500 focus:ring-red-500/15 dark:border-red-400/60';
 
 export default function CreatePayRunForm({
     onSuccess,
@@ -28,163 +41,160 @@ export default function CreatePayRunForm({
         });
     };
 
+    const inputClass = (field: keyof typeof errors) =>
+        `${fieldClass} ${errors[field] ? fieldErrorClass : ''}`;
 
+    const renderError = (field: keyof typeof errors) =>
+        errors[field] ? (
+            <p className="text-xs text-red-500">{errors[field]}</p>
+        ) : null;
 
     return (
-        <form onSubmit={submit} className="space-y-6">
-            {/* Pay Period */}
-            <div>
-                <h3 className="mb-1 text-sm font-semibold text-[#14172B] dark:text-white">
-                    Pay Period
-                </h3>
+        <form onSubmit={submit} className="grid gap-7">
+            {/* Pay period */}
+            <section className="grid gap-4">
+                <div>
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        Pay period
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        Set the starting and ending date for this payroll run.
+                    </p>
+                </div>
 
-                <p className="mb-5 text-xs text-slate-500 dark:text-slate-400">
-                    Set the starting and ending date for this payroll run.
-                </p>
-
-                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                    {/* Period Start */}
-                    <div>
-                        <label
-                            htmlFor="period_start"
-                            className="mb-2 block text-sm font-medium text-[#14172B] dark:text-white"
-                        >
-                            Period Start
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-1.5">
+                        <label htmlFor="period_start" className={labelClass}>
+                            Period start
                         </label>
-
                         <div className="relative">
-                            <CalendarDays
-                                size={17}
-                                className="absolute left-0 top-1/2 -translate-y-1/2 text-slate-400"
-                            />
-
+                            <CalendarDays className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                             <input
                                 id="period_start"
                                 type="date"
+                                required
                                 value={data.period_start}
                                 onChange={(e) =>
                                     setData('period_start', e.target.value)
                                 }
-                                className="w-full rounded-none border-0 border-b border-[#16241C]/20 bg-transparent px-0 py-2 pl-7 text-sm shadow-none focus:border-[#2F6B4F] focus:outline-none focus:ring-0 dark:border-white/20 dark:bg-transparent dark:text-white dark:focus:border-[#5FA37F]"
+                                disabled={processing}
+                                className={inputClass('period_start')}
                             />
                         </div>
-
-                        {errors.period_start && (
-                            <p className="mt-1 text-xs text-red-500">
-                                {errors.period_start}
-                            </p>
-                        )}
+                        {renderError('period_start')}
                     </div>
 
-                    {/* Period End */}
-                    <div>
-                        <label
-                            htmlFor="period_end"
-                            className="mb-2 block text-sm font-medium text-[#14172B] dark:text-white"
-                        >
-                            Period End
+                    <div className="grid gap-1.5">
+                        <label htmlFor="period_end" className={labelClass}>
+                            Period end
                         </label>
-
                         <div className="relative">
-                            <CalendarDays
-                                size={17}
-                                className="absolute left-0 top-1/2 -translate-y-1/2 text-slate-400"
-                            />
-
+                            <CalendarDays className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                             <input
                                 id="period_end"
                                 type="date"
+                                required
                                 min={data.period_start || undefined}
                                 value={data.period_end}
                                 onChange={(e) =>
                                     setData('period_end', e.target.value)
                                 }
-                                className="w-full rounded-none border-0 border-b border-[#16241C]/20 bg-transparent px-0 py-2 pl-7 text-sm shadow-none focus:border-[#2F6B4F] focus:outline-none focus:ring-0 dark:border-white/20 dark:bg-transparent dark:text-white dark:focus:border-[#5FA37F]"
+                                disabled={processing}
+                                className={inputClass('period_end')}
                             />
                         </div>
-
-                        {errors.period_end && (
-                            <p className="mt-1 text-xs text-red-500">
-                                {errors.period_end}
-                            </p>
-                        )}
+                        {renderError('period_end')}
                     </div>
                 </div>
-            </div>
+            </section>
 
-            {/* Pay Day */}
-            <div>
-                <label
-                    htmlFor="pay_date"
-                    className="mb-2 block text-sm font-medium text-[#14172B] dark:text-white"
-                >
-                    Pay Day
-                </label>
+            <div className="h-px bg-slate-200 dark:bg-white/10" />
 
-                <div className="relative">
-                    <CalendarDays
-                        size={17}
-                        className="absolute left-0 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
+            {/* Payment */}
+            <section className="grid gap-4">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Payment
+                </h3>
 
-                   <input
-                        id="pay_date"
-                        type="date"
-                        min={data.period_end || undefined}
-                        value={data.pay_date}
-                        onChange={(e) => setData('pay_date', e.target.value)}
-                        className="w-full rounded-none border-0 border-b border-[#16241C]/20 bg-transparent px-0 py-2 pl-7 text-sm shadow-none focus:border-[#2F6B4F] focus:outline-none focus:ring-0 dark:border-white/20 dark:bg-transparent dark:text-white dark:focus:border-[#5FA37F]"
-                    />
+                <div className="grid gap-1.5">
+                    <label htmlFor="pay_date" className={labelClass}>
+                        Pay day
+                    </label>
+                    <div className="relative">
+                        <CalendarDays className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                        <input
+                            id="pay_date"
+                            type="date"
+                            required
+                            min={data.period_end || undefined}
+                            value={data.pay_date}
+                            onChange={(e) =>
+                                setData('pay_date', e.target.value)
+                            }
+                            disabled={processing}
+                            className={inputClass('pay_date')}
+                        />
+                    </div>
+                    {renderError('pay_date')}
                 </div>
 
-                {errors.pay_date && (
-                    <p className="mt-1 text-xs text-red-500">
-                        {errors.pay_date}
-                    </p>
-                )}
-            </div>
+                {/* Status: pill choices */}
+                <div className="grid gap-1.5">
+                    <span className={labelClass}>Status</span>
 
-            {/* Status */}
-            <div>
-                <label
-                    htmlFor="status"
-                    className="mb-2 block text-sm font-medium text-[#14172B] dark:text-white"
-                >
-                    Status
-                </label>
+                    <div
+                        role="radiogroup"
+                        aria-label="Status"
+                        className="flex flex-wrap gap-2"
+                    >
+                        {statuses.map((status) => {
+                            const active = data.status === status.value;
 
-                <select
-                    id="status"
-                    value={data.status}
-                    onChange={(e) => setData('status', e.target.value)}
-                    className="w-full rounded-none border-0 border-b border-[#16241C]/20 bg-transparent px-0 py-2 text-sm shadow-none focus:border-[#2F6B4F] focus:outline-none focus:ring-0 dark:border-white/20 dark:bg-transparent dark:text-white dark:focus:border-[#5FA37F]"
-                >
-                    <option value="draft">Draft</option>
-                    <option value="paid">Paid</option>
-                </select>
+                            return (
+                                <button
+                                    key={status.value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    disabled={processing}
+                                    onClick={() =>
+                                        setData('status', status.value)
+                                    }
+                                    className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#2F6B4F]/20 disabled:opacity-60 ${
+                                        active
+                                            ? 'border-[#2F6B4F] bg-[#2F6B4F]/10 text-[#16241C] dark:border-[#5FA37F] dark:bg-[#5FA37F]/15 dark:text-white'
+                                            : 'border-slate-200 text-slate-600 hover:border-slate-300 dark:border-white/10 dark:text-slate-300 dark:hover:border-white/25'
+                                    }`}
+                                >
+                                    <span
+                                        className={`h-2 w-2 rounded-full ${status.dot}`}
+                                    />
+                                    {status.label}
+                                </button>
+                            );
+                        })}
+                    </div>
 
-                {errors.status && (
-                    <p className="mt-1 text-xs text-red-500">
-                        {errors.status}
-                    </p>
-                )}
-            </div>
+                    {renderError('status')}
+                </div>
+            </section>
 
             {/* Information */}
-            <div className="rounded-xl border border-[#b98a2e]/20 bg-[#b98a2e]/5 p-4">
+            <div className="flex items-start gap-3 rounded-2xl border border-[#b98a2e]/25 bg-[#b98a2e]/5 p-4">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#b98a2e]" />
                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                    The payroll totals and flagged anomalies will be
-                    calculated automatically when payslips are generated.
+                    Payroll totals and flagged anomalies are calculated
+                    automatically when payslips are generated.
                 </p>
             </div>
 
             {/* Buttons */}
-            <div className="flex justify-end gap-3 border-t border-slate-200 pt-5 dark:border-white/10">
+            <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 sm:flex-row sm:justify-end dark:border-white/10">
                 <button
                     type="button"
                     onClick={onCancel}
                     disabled={processing}
-                    className="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:text-slate-200 dark:hover:bg-white/5"
+                    className="rounded-xl border border-slate-200 px-5 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-slate-300/40 disabled:opacity-50 dark:border-white/10 dark:text-white dark:hover:bg-white/5"
                 >
                     Cancel
                 </button>
@@ -192,9 +202,13 @@ export default function CreatePayRunForm({
                 <button
                     type="submit"
                     disabled={processing}
-                    className="rounded-lg bg-[#16241c] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#203629] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="flex items-center justify-center gap-2 rounded-xl bg-[#b98a2e] px-6 py-2.5 text-sm font-semibold text-[#16241c] shadow-sm transition hover:bg-[#a97d28] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#b98a2e]/30 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                    {processing ? 'Creating...' : 'Create Pay Run'}
+                    {processing && (
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
+                    )}
+
+                    {processing ? 'Creating…' : 'Create pay run'}
                 </button>
             </div>
         </form>

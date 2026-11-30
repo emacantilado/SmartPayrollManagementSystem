@@ -2,14 +2,12 @@ import {
     Banknote,
     CalendarCheck,
     CalendarRange,
-    CheckCircle2,
-    FileEdit,
-    Hash,
     Users,
     Wallet,
     X,
     type LucideIcon,
 } from 'lucide-react';
+import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
 type PayRun = {
@@ -65,29 +63,46 @@ type DetailItemProps = {
     icon: LucideIcon;
     label: string;
     children: ReactNode;
-    iconClassName?: string;
 };
 
-
-
-function DetailItem({ icon: Icon, label, children, iconClassName }: DetailItemProps) {
+function DetailItem({ icon: Icon, label, children }: DetailItemProps) {
     return (
-        <div className="flex items-start gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#14172B]/5 dark:bg-white/10">
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 p-4 dark:border-white/10">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/10">
                 <Icon
-                    className={iconClassName ?? 'size-5 text-[#14172B]/70 dark:text-white/70'}
+                    className="h-5 w-5 text-slate-600 dark:text-slate-300"
                     aria-hidden="true"
                 />
             </div>
-            <div>
-                <p className="text-sm text-[#14172B]/50 dark:text-white/50">{label}</p>
-                <p className="text-lg font-medium text-[#14172B] dark:text-white">{children}</p>
+
+            <div className="min-w-0">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {label}
+                </p>
+                <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                    {children}
+                </p>
             </div>
         </div>
     );
 }
 
-export default function ViewPayruns({ open, payrun, onClose }: ViewPayrunsProps) {
+export default function ViewPayruns({
+    open,
+    payrun,
+    onClose,
+}: ViewPayrunsProps) {
+    useEffect(() => {
+        if (!open) return;
+
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') onClose();
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [open, onClose]);
+
     if (!open || !payrun) {
         return null;
     }
@@ -97,50 +112,71 @@ export default function ViewPayruns({ open, payrun, onClose }: ViewPayrunsProps)
     return (
         <div
             onMouseDown={onClose}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
         >
             <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Pay run details"
                 onMouseDown={(event) => event.stopPropagation()}
-                className="w-full max-w-3xl rounded-xl bg-white p-6 shadow-xl dark:bg-[#16241c]"
+                className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl dark:bg-[#16241c] sm:p-8"
             >
-                <div className="flex items-center justify-between">
-                    <h2 className="text-lg font-semibold text-[#14172B] dark:text-white">
-                        Payrun Details
-                    </h2>
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        aria-label="Close"
-                        className="rounded-md p-1 text-[#14172B]/60 hover:bg-[#14172B]/5 hover:text-[#14172B] dark:text-white/60 dark:hover:bg-white/10 dark:hover:text-white"
-                    >
-                        <X className="size-5" />
-                    </button>
+                {/* Header */}
+                <div className="flex items-start justify-between gap-4">
+                    <div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Pay run details
+                        </p>
+                        <h2 className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">
+                            {getPayrunNumber(payrun)}
+                        </h2>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <span
+                            className={`flex items-center gap-2 rounded-full border px-3 py-1 text-sm font-medium ${
+                                isPaid
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                            }`}
+                        >
+                            <span
+                                className={`h-2 w-2 rounded-full ${
+                                    isPaid ? 'bg-emerald-500' : 'bg-amber-500'
+                                }`}
+                            />
+                            {getStatusLabel(payrun.status)}
+                        </span>
+
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            aria-label="Close"
+                            className="rounded-full p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-slate-300/40 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                        >
+                            <X className="h-5 w-5" />
+                        </button>
+                    </div>
                 </div>
 
-                <div className="mt-6 grid grid-cols-3 gap-6 sm:grid-cols-2">
+                {/* Net pay highlight */}
+                <div className="mt-6 rounded-2xl border border-[#2F6B4F]/30 bg-[#2F6B4F]/5 p-5 dark:border-[#5FA37F]/30 dark:bg-[#5FA37F]/10">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Net pay
+                    </p>
+                    <p className="mt-1 text-3xl font-semibold text-slate-900 dark:text-white">
+                        {formatCurrency(Number(payrun.net_pay))}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        For {payrun.employees_count}{' '}
+                        {payrun.employees_count === 1
+                            ? 'employee'
+                            : 'employees'}
+                    </p>
+                </div>
 
-                    <DetailItem icon={Users} label="Employees">
-                        {payrun.employees_count}
-                    </DetailItem>
-                    
-
-                    <DetailItem icon={Hash} label="Pay Run">
-                        {getPayrunNumber(payrun)}
-                    </DetailItem>
-
-
-                    <DetailItem icon={CalendarRange} label="Pay period">
-                        {formatDate(payrun.period_start)} – {formatDate(payrun.period_end)}
-                    </DetailItem>
-
-                    
-
-                    <DetailItem icon={CalendarCheck} label="Pay date">
-                        {formatDate(payrun.pay_date)}
-                    </DetailItem>
-
-     
-
+                {/* Details */}
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
                     <DetailItem icon={Banknote} label="Gross pay">
                         {formatCurrency(Number(payrun.gross_pay))}
                     </DetailItem>
@@ -149,19 +185,17 @@ export default function ViewPayruns({ open, payrun, onClose }: ViewPayrunsProps)
                         {formatCurrency(Number(payrun.net_pay))}
                     </DetailItem>
 
+                    <DetailItem icon={CalendarRange} label="Pay period">
+                        {formatDate(payrun.period_start)} –{' '}
+                        {formatDate(payrun.period_end)}
+                    </DetailItem>
 
+                    <DetailItem icon={CalendarCheck} label="Pay date">
+                        {formatDate(payrun.pay_date)}
+                    </DetailItem>
 
-                    
-                    <DetailItem
-                        icon={isPaid ? CheckCircle2 : FileEdit}
-                        label="Status"
-                        iconClassName={
-                            isPaid
-                                ? 'size-5 text-green-600 dark:text-green-400'
-                                : 'size-5 text-amber-600 dark:text-amber-400'
-                        }
-                    >
-                        {getStatusLabel(payrun.status)}
+                    <DetailItem icon={Users} label="Employees">
+                        {payrun.employees_count}
                     </DetailItem>
                 </div>
             </div>

@@ -4,7 +4,9 @@ import { Head, usePage } from '@inertiajs/react';
 import { useState, type ComponentType } from 'react';
 
 import AddModal from '@/components/AddModal';
-import AddEmployeeForm from '@/components/employees/AddEmployeeForm';
+import AddEmployeeForm, {
+    type AvailableUser,
+} from '@/components/employees/AddEmployeeForm';
 
 import {
     Banknote,
@@ -72,6 +74,7 @@ interface NeedsReviewItem {
 
 interface Props {
     stats: Stats;
+    availableUsers: AvailableUser[];
     payRuns: PayRun[];
     trend: TrendItem[];
     needsReview: NeedsReviewItem[];
@@ -154,6 +157,7 @@ const mono = "font-['IBM_Plex_Mono']";
 
 export default function Dashboard({
     stats,
+    availableUsers,
     payRuns,
     trend,
     needsReview,
@@ -570,6 +574,7 @@ export default function Dashboard({
                 description="Create a new employee record."
             >
                 <AddEmployeeForm
+                    users={availableUsers}
                     onCancel={() => setShowAddEmployeeModal(false)}
                     onSuccess={() => setShowAddEmployeeModal(false)}
                 />
